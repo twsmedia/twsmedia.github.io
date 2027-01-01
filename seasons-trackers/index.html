@@ -232,7 +232,7 @@
       }
 
       function detectLocalStandardOffsetMinutes() {
-        const year = 2026;
+        const year = DateTime.local().year;
         const jan = DateTime.local(year, 1, 1, 12, 0, 0);
         const jul = DateTime.local(year, 7, 1, 12, 0, 0);
 
@@ -254,17 +254,35 @@
         return minutesToSignedHHMM(mins);
       }
 
+      function calendarYearPreset(year, offset) {
+        return {
+          name: year + " Calendar Year",
+          start: year + "-01-01T00:00:00",
+          end: (year + 1) + "-01-01T00:00:00",
+          offset
+        };
+      }
+
+      function isCalendarYearPreset(name, start, end) {
+        const match = /^(\d{4}) Calendar Year$/.exec(name);
+        if (!match) return false;
+        const expected = calendarYearPreset(Number(match[1]), "");
+        // datetime-local controls can drop the trailing seconds when they are zero.
+        return (start === expected.start || start === expected.start.slice(0, -3)) &&
+          (end === expected.end || end === expected.end.slice(0, -3));
+      }
+
+      function currentCalendarYearPreset() {
+        const offset = getEffectivePresetOffsetMinutes();
+        const zone = FixedOffsetZone.instance(offset);
+        return calendarYearPreset(DateTime.now().setZone(zone).year, offsetMinutesToInputString(offset));
+      }
+
       function buildDefaultPresets() {
         const offsetMins = getEffectivePresetOffsetMinutes();
         const offsetStr = offsetMinutesToInputString(offsetMins);
         const zone = FixedOffsetZone.instance(offsetMins);
-
-        const calendar2026 = {
-          name: "2026 Calendar Year",
-          start: "2026-01-01T00:00:00",
-          end: "2027-01-01T00:00:00",
-          offset: offsetStr
-        };
+        const calendar = currentCalendarYearPreset();
 
         // Astronomical season boundaries from the user's GMT screenshots.
         // Each row: year, March equinox, June solstice, September equinox, December solstice.
@@ -303,7 +321,7 @@
             utc: `${year}-${mdTime}:00Z`
           }))
         );
-        const presets = { "2026 Calendar Year": calendar2026 };
+        const presets = { [calendar.name]: calendar };
         for (let i = 0; i < transitions.length - 1; i++) {
           const { name, utc: startUTC } = transitions[i];
           presets[name] = {
@@ -318,14 +336,15 @@
 
       function ensureDefaultPresets() {
         const existing = getPresets();
-        const defaults = buildDefaultPresets();
+        const calendar = currentCalendarYearPreset();
         const current = findCurrentAstronomicalSeason();
         const ordered = {
-          "2026 Calendar Year": existing["2026 Calendar Year"] || defaults["2026 Calendar Year"]
+          [calendar.name]: calendar
         };
         if (current) ordered[current.name] = current;
         // Remove astronomical buttons saved by older versions of this page.
         for (const [key, value] of Object.entries(existing)) {
+          if (key === value.name && isCalendarYearPreset(value.name, value.start, value.end)) continue;
           if (!key.startsWith("Astronomical ") && !(key in ordered)) ordered[key] = value;
         }
 
@@ -488,7 +507,7 @@
       function advanceAstronomicalSeasonOnLoad() {
         const savedName = nameInput.value.trim();
         if (savedName && !Object.keys(buildDefaultPresets()).includes(savedName)) return;
-        if (savedName === "2026 Calendar Year") return;
+        if (/^\d{4} Calendar Year$/.test(savedName)) return;
         const current = findCurrentAstronomicalSeason();
         if (!current) return;
         // Keep an existing season's own dates and offset until it ends.
@@ -501,6 +520,22 @@
         localStorage.setItem(LS.START, current.start);
         localStorage.setItem(LS.END, current.end);
         localStorage.setItem(LS.OFFSET, current.offset);
+      }
+
+      function advanceCalendarYearOnLoad() {
+        if (!isCalendarYearPreset(nameInput.value.trim(), startInput.value, endInput.value)) return;
+        const { zone } = getUserFixedZone();
+        const now = DateTime.now().setZone(zone);
+        const end = parseLocalInputToZoneDT(endInput.value, zone);
+        if (!end || !end.isValid || now.toMillis() < end.toMillis()) return;
+
+        const next = calendarYearPreset(now.year, offsetInput.value);
+        nameInput.value = next.name;
+        startInput.value = next.start;
+        endInput.value = next.end;
+        localStorage.setItem(LS.NAME, next.name);
+        localStorage.setItem(LS.START, next.start);
+        localStorage.setItem(LS.END, next.end);
       }
 
       // --- Zone helpers ---
@@ -590,7 +625,7 @@
         cachedZone = zInfo.zone;
         cachedLabel = zInfo.label;
 
-        $("tzNote").textContent = `Enter date-times in forced Standard Time which would involve subtracting an hour from a time in Daylight Saving Time. For example in New York, Sep 1, 2026 12:00:00am EDT would be entered as Aug 31, 2026, 11:00:00pm.` +
+        $("tzNote").textContent = `Enter date-times in forced Standard Time which would involve subtracting an hour from a time in Daylight Saving Time. For example in New York, Sep 1, 2026 12:00:00am EDT would be entered as Aug 31, 2026, 11:00:00pm. ` +
         `Selections for Daylight Saving Time ON/OFF, decimal places, and round/truncate mode are below. ` + 
         `Astronomical season boundaries for 2025–2049 are stored in this HTML file in GMT/UTC.` +
         `It may be necessary to enter those date-times manually if the UTC number is changed. ` +
@@ -805,6 +840,7 @@
 
       // --- Init ---
       loadFromLocalStorage();
+      advanceCalendarYearOnLoad();
       ensureDefaultPresets();
       advanceAstronomicalSeasonOnLoad();
       setOffsetStatus();
